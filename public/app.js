@@ -278,14 +278,14 @@
     const parts = rec.text.split(',').map((p) => p.trim()).filter(Boolean);
     return {
       artist: parts[0] || '',
-      title: parts[1] || '',
+      title: parts[1] || 'Unknown', // the card always carries a title line
       date: parts.slice(2).join(', ') || today(),
     };
   }
 
   function drawingLabel(rec) {
     const c = drawingCredits(rec);
-    return [c.artist || 'Unknown', c.title, c.date].filter(Boolean).join(', ');
+    return [c.artist || c.title, c.artist && c.title, c.date].filter(Boolean).join(', ');
   }
 
   // Match the canvas bitmap to the sheet's size on screen. Strokes are kept
