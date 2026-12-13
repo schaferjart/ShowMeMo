@@ -404,6 +404,27 @@
     return out;
   }
 
+  // The drawing for the printer: pure black on white (a thermal head has no
+  // greys, and it compresses far better), at the paper's 576 dots across. The
+  // print queue refuses payloads over 64 KB, so a very busy sheet steps down
+  // in size until it fits.
+  function printImage(canvas) {
+    let url = '';
+    for (const side of [576, 480, 384, 288, 192]) {
+      const c = flatten(canvas, side);
+      const ctx = c.getContext('2d');
+      const px = ctx.getImageData(0, 0, c.width, c.height);
+      const d = px.data;
+      for (let i = 0; i < d.length; i += 4) {
+        d[i] = d[i + 1] = d[i + 2] = d[i] < 160 ? 0 : 255;
+      }
+      ctx.putImageData(px, 0, 0);
+      url = c.toDataURL('image/png');
+      if (url.length <= 56000) break;
+    }
+    return url;
+  }
+
   async function downloadDrawing(rec) {
     if (rec.pad.isEmpty()) return; // a blank sheet is not worth the paper
     downloading = true;
@@ -426,7 +447,7 @@
         object_id: Number(rec.sheet.dataset.id),
         ...credits,
         caption: drawingLabel(rec),
-        image_url: flatten(rec.canvas, 576).toDataURL('image/png'),
+        image_url: printImage(rec.canvas),
       }, false);
       if (window.posthog) posthog.capture('drawing_downloaded', { has_text: !!rec.text.trim() });
     } finally {
