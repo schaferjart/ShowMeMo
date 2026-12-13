@@ -206,7 +206,7 @@
   const PRINT_URL = 'https://ciotlnezfmdcgirfyjsh.supabase.co/rest/v1/rpc/send_print';
   const PRINT_KEY = 'sb_publishable_ZdhtMeVhUMZbsKaIP1Gbhg_3AAVHo1I';
 
-  function queueForPrint(payload, keepalive = true) {
+  function queueForPrint(payload) {
     fetch(PRINT_URL, {
       method: 'POST',
       headers: {
@@ -219,7 +219,7 @@
         template: 'showmemo',
         payload,
       }),
-      keepalive,
+      keepalive: true,
     }).catch(() => {});   // printing is a bonus; never let it touch the download
   }
 
@@ -365,20 +365,13 @@
     if (window.posthog) posthog.capture('drawing_opened');
   }
 
+  // Back to looking: a drawn sheet stays in the pile, and a new work lands on
+  // top of it straight away.
   function exitDraw() {
     setDrawMode(false);
     note.blur();
-    if (!finishSheet(current)) {
-      // Nothing was drawn: back to whatever was on top before.
-      const top = layers[layers.length - 1];
-      if (!top) return next();
-      top.classList.remove('settled');
-      current = records.get(top);
-      if (current.kind !== 'drawing') {
-        top.alt = [current.Title, current.Artist].filter(Boolean).join(' — ');
-      }
-    }
-    renderCaption(current);
+    finishSheet(current);
+    next();
   }
 
   function refresh(source) {
@@ -429,18 +422,13 @@
     if (rec.pad.isEmpty()) return; // a blank sheet is not worth the paper
     downloading = true;
     try {
-      const blob = await new Promise((resolve) => flatten(rec.canvas).toBlob(resolve, 'image/png'));
-      const blobURL = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobURL;
-      a.download = `showmemo-drawing-${Date.now()}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(blobURL), 10000);
-
+      // The print request goes out first, and as a keepalive request. On a
+      // phone, saving the file can hand the page over to a download sheet or
+      // an image view, and a request started after that never leaves.
+      //
       // A drawing has no address for the printer to fetch, so the picture
-      // itself travels in image_url as a data: URL, shrunk to roughly what a
-      // thermal head can resolve. Too big for a keepalive request (64 KB cap),
-      // and nothing is navigating away, so it goes as a plain fetch.
+      // itself travels in image_url as a data: URL. printImage keeps it under
+      // the 64 KB that both the print queue and keepalive requests allow.
       const credits = drawingCredits(rec);
       queueForPrint({
         kind: 'drawing',
@@ -448,8 +436,16 @@
         ...credits,
         caption: drawingLabel(rec),
         image_url: printImage(rec.canvas),
-      }, false);
+      });
       if (window.posthog) posthog.capture('drawing_downloaded', { has_text: !!rec.text.trim() });
+
+      const blob = await new Promise((resolve) => flatten(rec.canvas).toBlob(resolve, 'image/png'));
+      const blobURL = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobURL;
+      a.download = `showmemo-drawing-${Date.now()}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(blobURL), 10000);
     } finally {
       downloading = false;
     }
