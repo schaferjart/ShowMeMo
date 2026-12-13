@@ -272,11 +272,12 @@
   }
 
   // The writing field is free text in the shape "Artist, Title, Year".
-  // Left empty, the sheet is credited "Unknown" and dated today.
+  // Left empty, the sheet is dated today and has no artist: the printer then
+  // signs the card with the address the drawing was sent from.
   function drawingCredits(rec) {
     const parts = rec.text.split(',').map((p) => p.trim()).filter(Boolean);
     return {
-      artist: parts[0] || 'Unknown',
+      artist: parts[0] || '',
       title: parts[1] || '',
       date: parts.slice(2).join(', ') || today(),
     };
@@ -284,7 +285,7 @@
 
   function drawingLabel(rec) {
     const c = drawingCredits(rec);
-    return [c.artist, c.title, c.date].filter(Boolean).join(', ');
+    return [c.artist || 'Unknown', c.title, c.date].filter(Boolean).join(', ');
   }
 
   // Match the canvas bitmap to the sheet's size on screen. Strokes are kept
@@ -435,6 +436,8 @@
         object_id: Number(rec.sheet.dataset.id),
         ...credits,
         caption: drawingLabel(rec),
+        // The card is stamped with the maker's own time and weather.
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         image_url: printImage(rec.canvas),
       });
       if (window.posthog) posthog.capture('drawing_downloaded', { has_text: !!rec.text.trim() });
