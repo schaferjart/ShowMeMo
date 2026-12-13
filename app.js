@@ -278,7 +278,7 @@
     const parts = rec.text.split(',').map((p) => p.trim()).filter(Boolean);
     return {
       artist: parts[0] || '',
-      title: parts[1] || 'Unknown', // the card always carries a title line
+      title: parts[1] || 'Untitled', // the card always carries a title line
       date: parts.slice(2).join(', ') || today(),
     };
   }
