@@ -354,6 +354,8 @@
     modeBtn.title = on ? 'Back to looking (Esc)' : 'Draw (D)';
     refreshBtn.title = on ? 'New sheet (R)' : 'Another work (R)';
     downloadBtn.title = on ? 'Download and print drawing' : 'Download image';
+    refreshBtn.setAttribute('aria-label', on ? 'New sheet' : 'Show another work');
+    downloadBtn.setAttribute('aria-label', on ? 'Download and print drawing' : 'Download image');
   }
 
   function enterDraw() {
