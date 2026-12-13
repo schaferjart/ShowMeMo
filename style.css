@@ -39,6 +39,7 @@ main {
   position: relative;
   width: 100%;
   height: 100%;
+  container-type: size; /* lets a drawing sheet size itself from its format */
 }
 
 /* Recent works pile up beneath the current one: always straight, slightly
@@ -62,6 +63,27 @@ main {
   opacity: 0.55;
   transform: translate(var(--dx, 0px), var(--dy, 0px));
   box-shadow: 0 2px 18px rgba(0, 0, 0, 0.18);
+}
+
+/* A drawing sheet: a blank page in a random format, piled like any work.
+   Always white with black ink, whatever the colour scheme: it is paper. */
+.sheet {
+  width: calc(min(100cqw, 100cqh * var(--ratio)) * var(--fit));
+  height: calc(min(100cqh, 100cqw / var(--ratio)) * var(--fit));
+  background: #fff;
+  border: 1px solid #000;
+}
+
+.sheet canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none; /* a finger draws instead of scrolling */
+  cursor: crosshair;
+}
+
+.sheet.frozen canvas {
+  pointer-events: none;
 }
 
 .work.gone {
@@ -107,7 +129,22 @@ main {
   height: 20px;
 }
 
+#mode .icon-eye,
+body.draw #mode .icon-hand {
+  display: none;
+}
+
+body.draw #mode .icon-eye {
+  display: block;
+}
+
+/* On the drawing page the download arrow points onward: save and send. */
+body.draw #download svg {
+  transform: rotate(-90deg);
+}
+
 #bottom {
+  pointer-events: none; /* the fade must not swallow strokes near the edge */
   position: fixed;
   left: 0;
   right: 0;
@@ -116,9 +153,50 @@ main {
   background: linear-gradient(to top, var(--bg) 65%, transparent);
 }
 
+#bottom > * {
+  pointer-events: auto;
+}
+
 #caption {
   max-width: min(48ch, 100%);
   font-size: 13px;
+}
+
+#note {
+  display: none;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  opacity: 0.65;
+}
+
+#note:focus {
+  opacity: 1;
+}
+
+#note::placeholder {
+  color: inherit;
+  opacity: 0.6;
+}
+
+body.draw #note {
+  display: block;
+}
+
+body.draw #cap-summary {
+  display: none;
+}
+
+/* iOS zooms the page when focusing an input set smaller than 16px. */
+@media (pointer: coarse) {
+  #note {
+    font-size: 16px;
+  }
 }
 
 #cap-summary {
