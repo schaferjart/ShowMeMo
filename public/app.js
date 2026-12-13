@@ -272,8 +272,8 @@
   }
 
   // The writing field is free text in the shape "Artist, Title, Year".
-  // Left empty, the sheet is dated today and has no artist: the printer then
-  // signs the card with the address the drawing was sent from.
+  // Left empty, the sheet is dated today and has no artist: the card is then
+  // signed with the address the drawing was made at, if that is known.
   function drawingCredits(rec) {
     const parts = rec.text.split(',').map((p) => p.trim()).filter(Boolean);
     return {
@@ -281,6 +281,77 @@
       title: parts[1] || 'Unknown', // the card always carries a title line
       date: parts.slice(2).join(', ') || today(),
     };
+  }
+
+  // Where and in what weather the drawing is made, for the printed card. The
+  // printer only prints what it is handed, so the looking-up happens here:
+  // ipwho.is tells the visitor's address and rough position, Open-Meteo the
+  // weather there. Both are asked when the drawing page opens, so the answer
+  // is waiting by the time of the download; nothing ever waits for them, and
+  // a blocked or failed lookup just leaves that part off the card.
+  const WMO = {
+    0: 'Clear', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',
+    45: 'Fog', 48: 'Rime fog', 51: 'Light drizzle', 53: 'Drizzle',
+    55: 'Heavy drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain',
+    71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 80: 'Showers',
+    81: 'Showers', 82: 'Violent showers', 95: 'Thunderstorm',
+    96: 'Thunderstorm, hail', 99: 'Thunderstorm, hail',
+  };
+  const HERE_TTL = 15 * 60 * 1000;
+  let here = {};          // { ip, south, temp, sky }, whatever is known so far
+  let hereAt = 0;
+
+  async function getJSON(url) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res.json();
+  }
+
+  async function lookAround() {
+    if (Date.now() - hereAt < HERE_TTL) return;
+    hereAt = Date.now();
+    const found = {};
+    here = found;
+    try {
+      let lat, lon;
+      try {
+        const who = await getJSON('https://ipwho.is/');
+        if (who.ip) found.ip = String(who.ip);
+        if (Number.isFinite(who.latitude) && Number.isFinite(who.longitude)) {
+          lat = who.latitude;
+          lon = who.longitude;
+        }
+      } catch (e) { /* blocked or down: try the time zone's city instead */ }
+      if (lat === undefined) {
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+        const city = zone.split('/').pop().replace(/_/g, ' ');
+        if (!city || !zone.includes('/')) throw new Error('nowhere');
+        const geo = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?count=1&name=${encodeURIComponent(city)}`);
+        const place = geo.results && geo.results[0];
+        if (!place) throw new Error('nowhere');
+        lat = place.latitude;
+        lon = place.longitude;
+      }
+      found.south = lat < 0;
+      const w = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`);
+      if (Number.isFinite(w.current?.temperature_2m)) {
+        found.temp = w.current.temperature_2m;
+        found.sky = WMO[w.current.weather_code] || '';
+      }
+    } catch (e) {
+      if (!found.ip) hereAt = 0;   // learned nothing: ask again next time
+    }
+  }
+
+  // The line under the date on the card: season, time, and the weather if known.
+  function stamp() {
+    const now = new Date();
+    const season = ['Winter', 'Spring', 'Summer', 'Autumn'][(Math.floor((now.getMonth() + 1) % 12 / 3) + (here.south ? 2 : 0)) % 4];
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const parts = [`${season} ${now.getFullYear()}`, time];
+    if (here.temp !== undefined) parts.push(`${Math.round(here.temp)}°C`);
+    if (here.sky) parts.push(here.sky);
+    return parts.join(', ');
   }
 
   function drawingLabel(rec) {
@@ -362,6 +433,7 @@
   function enterDraw() {
     setDetailsOpen(false);
     setDrawMode(true);
+    lookAround();
     newSheet();
     if (window.posthog) posthog.capture('drawing_opened');
   }
@@ -432,12 +504,11 @@
       // the 64 KB that both the print queue and keepalive requests allow.
       const credits = drawingCredits(rec);
       queueForPrint({
-        kind: 'drawing',
         object_id: Number(rec.sheet.dataset.id),
+        show_id: false,       // a sheet's id is ours, not a catalogue number
         ...credits,
-        caption: drawingLabel(rec),
-        // The card is stamped with the maker's own time and weather.
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        artist: credits.artist || here.ip || '',
+        stamp: stamp(),       // the maker's own time and weather, not MoMA's
         image_url: printImage(rec.canvas),
       });
       if (window.posthog) posthog.capture('drawing_downloaded', { has_text: !!rec.text.trim() });
