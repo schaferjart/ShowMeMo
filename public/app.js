@@ -267,19 +267,15 @@
 
   let drawMode = false;
 
-  function today() {
-    return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-  }
-
   // The writing field is free text in the shape "Artist, Title, Year".
-  // Left empty, the sheet is dated today and has no artist: the card is then
+  // Left empty, the sheet has no date and no artist: the card is then
   // signed with the address the drawing was made at, if that is known.
   function drawingCredits(rec) {
     const parts = rec.text.split(',').map((p) => p.trim()).filter(Boolean);
     return {
       artist: parts[0] || '',
       title: parts[1] || 'Untitled', // the card always carries a title line
-      date: parts.slice(2).join(', ') || today(),
+      date: parts.slice(2).join(', '),   // only if written: the stamp tells the moment
     };
   }
 
@@ -338,9 +334,8 @@
         found.temp = w.current.temperature_2m;
         found.sky = WMO[w.current.weather_code] || '';
       }
-    } catch (e) {
-      if (!found.ip) hereAt = 0;   // learned nothing: ask again next time
-    }
+    } catch (e) { /* the card goes without whatever is missing */ }
+    if (found.temp === undefined) hereAt = 0;   // no weather yet: ask again next time
   }
 
   // The line under the date on the card: season, time, and the weather if known.
