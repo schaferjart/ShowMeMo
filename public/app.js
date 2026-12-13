@@ -4,6 +4,8 @@
   const stage = document.getElementById('stage');
   const refreshBtn = document.getElementById('refresh');
   const downloadBtn = document.getElementById('download');
+  const modeBtn = document.getElementById('mode');
+  const note = document.getElementById('note');
   const caption = document.getElementById('caption');
   const capSummary = document.getElementById('cap-summary');
   const capDetails = document.getElementById('cap-details');
@@ -24,6 +26,7 @@
   let preloaded = null; // { record, image } fetched ahead of time
   let errorStreak = 0;
   const layers = []; // bottom -> top, mirroring DOM order in #stage
+  const records = new WeakMap(); // layer element -> the record it shows
   const shardCache = new Map();
 
   async function fetchJSON(url) {
@@ -76,6 +79,34 @@
     el.remove();
   }
 
+  // Put a new layer on top of the pile; whatever was on top settles beneath.
+  function pile(el) {
+    const prevTop = layers[layers.length - 1];
+    if (prevTop) settle(prevTop);
+    layers.push(el);
+    stage.append(el);
+    while (layers.length > MAX_LAYERS) {
+      const oldest = layers.shift();
+      oldest.classList.add('gone');
+      setTimeout(() => oldest.remove(), 500);
+    }
+  }
+
+  function renderCaption(record) {
+    if (record.kind === 'drawing') {
+      capTitle.textContent = '';
+      capMeta.textContent = drawingLabel(record);
+      return;
+    }
+    capTitle.textContent = record.Title || 'Untitled';
+    const meta = [record.Artist, record.Date].filter(Boolean).join(', ');
+    capMeta.textContent = meta ? ', ' + meta : '';
+    capMedium.textContent = record.Medium;
+    capCredit.textContent = record.CreditLine;
+    capLink.hidden = !record.URL;
+    if (record.URL) capLink.href = record.URL;
+  }
+
   function show(record, preImg) {
     current = record;
 
@@ -96,28 +127,15 @@
     });
     if (!image.src) image.src = record.ImageURL;
 
-    const prevTop = layers[layers.length - 1];
-    if (prevTop) settle(prevTop);
-    layers.push(image);
-    stage.append(image);
+    records.set(image, record);
+    pile(image);
     if (image.complete && image.naturalWidth > 0) {
       // Preloaded and already decoded; the load event fired before we listened.
       errorStreak = 0;
       requestAnimationFrame(() => image.classList.add('loaded'));
     }
-    while (layers.length > MAX_LAYERS) {
-      const oldest = layers.shift();
-      oldest.classList.add('gone');
-      setTimeout(() => oldest.remove(), 500);
-    }
 
-    capTitle.textContent = record.Title || 'Untitled';
-    const meta = [record.Artist, record.Date].filter(Boolean).join(', ');
-    capMeta.textContent = meta ? ', ' + meta : '';
-    capMedium.textContent = record.Medium;
-    capCredit.textContent = record.CreditLine;
-    capLink.hidden = !record.URL;
-    if (record.URL) capLink.href = record.URL;
+    renderCaption(record);
 
     if (window.posthog) {
       posthog.capture('artwork_viewed', {
@@ -159,6 +177,7 @@
   }
 
   function setDetailsOpen(open) {
+    if (open && (drawMode || current?.kind === 'drawing')) return; // nothing more to tell
     capDetails.hidden = !open;
     caption.classList.toggle('open', open);
     capSummary.setAttribute('aria-expanded', String(open));
@@ -187,7 +206,7 @@
   const PRINT_URL = 'https://ciotlnezfmdcgirfyjsh.supabase.co/rest/v1/rpc/send_print';
   const PRINT_KEY = 'sb_publishable_ZdhtMeVhUMZbsKaIP1Gbhg_3AAVHo1I';
 
-  function queueForPrint(record) {
+  function queueForPrint(payload, keepalive = true) {
     fetch(PRINT_URL, {
       method: 'POST',
       headers: {
@@ -198,21 +217,16 @@
       body: JSON.stringify({
         source: 'showmemo',
         template: 'showmemo',
-        payload: {
-          object_id: record.ObjectID,
-          title: record.Title || 'Untitled',
-          artist: record.Artist,
-          date: record.Date,
-          image_url: record.ImageURL,
-        },
+        payload,
       }),
-      keepalive: true,
+      keepalive,
     }).catch(() => {});   // printing is a bonus; never let it touch the download
   }
 
   let downloading = false;
   async function downloadImage() {
     if (!current || downloading) return;
+    if (current.kind === 'drawing') return downloadDrawing(current);
     downloading = true;
     try {
       const res = await fetch(current.ImageURL);
@@ -229,7 +243,13 @@
           artist: current.Artist,
         });
       }
-      queueForPrint(current);
+      queueForPrint({
+        object_id: current.ObjectID,
+        title: current.Title || 'Untitled',
+        artist: current.Artist,
+        date: current.Date,
+        image_url: current.ImageURL,
+      });
       setTimeout(() => URL.revokeObjectURL(blobURL), 10000);
     } catch {
       open(current.ImageURL, '_blank', 'noopener');
@@ -238,10 +258,185 @@
     }
   }
 
-  refreshBtn.addEventListener('click', () => {
-    if (window.posthog) posthog.capture('artwork_refreshed', { source: 'button' });
+  // ---- Drawing -----------------------------------------------------------
+  //
+  // The hand opens a blank sheet on top of the pile, in a random format like
+  // the works themselves; the eye returns to looking. A sheet that was drawn
+  // on stays in the pile as a work of its own. Strokes come from Signature
+  // Pad (pointer events, so mouse, pen and finger all draw).
+
+  let drawMode = false;
+
+  function today() {
+    return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+
+  // The writing field is free text in the shape "Artist, Title, Year".
+  // Left empty, the sheet is credited "Unknown" and dated today.
+  function drawingCredits(rec) {
+    const parts = rec.text.split(',').map((p) => p.trim()).filter(Boolean);
+    return {
+      artist: parts[0] || 'Unknown',
+      title: parts[1] || '',
+      date: parts.slice(2).join(', ') || today(),
+    };
+  }
+
+  function drawingLabel(rec) {
+    const c = drawingCredits(rec);
+    return [c.artist, c.title, c.date].filter(Boolean).join(', ');
+  }
+
+  // Match the canvas bitmap to the sheet's size on screen. Strokes are kept
+  // as points, so a resized or rotated window redraws them crisp, in place.
+  function fitCanvas(rec) {
+    const w = rec.sheet.clientWidth;
+    const h = rec.sheet.clientHeight;
+    if (!w || !h || (w === rec.w && h === rec.h)) return;
+    const dpr = Math.max(window.devicePixelRatio || 1, 1);
+    const data = rec.pad.toData();
+    const k = rec.w ? w / rec.w : 1;
+    for (const group of data) {
+      for (const p of group.points) {
+        p.x *= k;
+        p.y *= k;
+      }
+    }
+    rec.canvas.width = Math.round(w * dpr);
+    rec.canvas.height = Math.round(h * dpr);
+    rec.canvas.getContext('2d').scale(dpr, dpr);
+    rec.pad.fromData(data);
+    rec.w = w;
+    rec.h = h;
+  }
+
+  function newSheet() {
+    const sheet = document.createElement('div');
+    sheet.className = 'work sheet';
+    sheet.dataset.id = String(1 + Math.floor(Math.random() * 1e9));
+    // Anything from a tall page to a wide one, never quite filling the stage.
+    const ratio = Math.exp((Math.random() * 2 - 1) * Math.log(1.6));
+    sheet.style.setProperty('--ratio', ratio.toFixed(3));
+    sheet.style.setProperty('--fit', (0.82 + Math.random() * 0.18).toFixed(3));
+    const canvas = document.createElement('canvas');
+    sheet.append(canvas);
+
+    const rec = { kind: 'drawing', sheet, canvas, text: '', w: 0, h: 0 };
+    records.set(sheet, rec);
+    pile(sheet);
+    rec.pad = new SignaturePad(canvas, { minWidth: 1.6, maxWidth: 1.6, penColor: '#000' });
+    rec.observer = new ResizeObserver(() => fitCanvas(rec));
+    rec.observer.observe(sheet);
+    fitCanvas(rec);
+    requestAnimationFrame(() => sheet.classList.add('loaded'));
+
+    current = rec;
+    note.value = '';
+  }
+
+  // Done with the top sheet: a drawn one stays in the pile as it is, an
+  // untouched one is simply taken away again.
+  function finishSheet(rec) {
+    rec.observer.disconnect();
+    rec.pad.off();
+    if (rec.pad.isEmpty()) {
+      removeLayer(rec.sheet);
+      return false;
+    }
+    rec.sheet.classList.add('frozen');
+    return true;
+  }
+
+  function setDrawMode(on) {
+    drawMode = on;
+    document.body.classList.toggle('draw', on);
+    modeBtn.setAttribute('aria-label', on ? 'Back to looking' : 'Draw something');
+    modeBtn.title = on ? 'Back to looking (Esc)' : 'Draw (D)';
+    refreshBtn.title = on ? 'New sheet (R)' : 'Another work (R)';
+    downloadBtn.title = on ? 'Download and print drawing' : 'Download image';
+  }
+
+  function enterDraw() {
+    setDetailsOpen(false);
+    setDrawMode(true);
+    newSheet();
+    if (window.posthog) posthog.capture('drawing_opened');
+  }
+
+  function exitDraw() {
+    setDrawMode(false);
+    note.blur();
+    if (!finishSheet(current)) {
+      // Nothing was drawn: back to whatever was on top before.
+      const top = layers[layers.length - 1];
+      if (!top) return next();
+      top.classList.remove('settled');
+      current = records.get(top);
+      if (current.kind !== 'drawing') {
+        top.alt = [current.Title, current.Artist].filter(Boolean).join(' — ');
+      }
+    }
+    renderCaption(current);
+  }
+
+  function refresh(source) {
+    if (drawMode) {
+      finishSheet(current);
+      newSheet();
+      return;
+    }
+    if (window.posthog) posthog.capture('artwork_refreshed', source);
     next();
+  }
+
+  // The sheet as an image: white paper under the ink, optionally scaled down.
+  function flatten(canvas, maxSide = Infinity) {
+    const k = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+    const out = document.createElement('canvas');
+    out.width = Math.round(canvas.width * k);
+    out.height = Math.round(canvas.height * k);
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    return out;
+  }
+
+  async function downloadDrawing(rec) {
+    if (rec.pad.isEmpty()) return; // a blank sheet is not worth the paper
+    downloading = true;
+    try {
+      const blob = await new Promise((resolve) => flatten(rec.canvas).toBlob(resolve, 'image/png'));
+      const blobURL = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobURL;
+      a.download = `showmemo-drawing-${Date.now()}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(blobURL), 10000);
+
+      // A drawing has no address for the printer to fetch, so the picture
+      // itself travels in image_url as a data: URL, shrunk to roughly what a
+      // thermal head can resolve. Too big for a keepalive request (64 KB cap),
+      // and nothing is navigating away, so it goes as a plain fetch.
+      const credits = drawingCredits(rec);
+      queueForPrint({
+        kind: 'drawing',
+        object_id: Number(rec.sheet.dataset.id),
+        ...credits,
+        caption: drawingLabel(rec),
+        image_url: flatten(rec.canvas, 576).toDataURL('image/png'),
+      }, false);
+      if (window.posthog) posthog.capture('drawing_downloaded', { has_text: !!rec.text.trim() });
+    } finally {
+      downloading = false;
+    }
+  }
+
+  note.addEventListener('input', () => {
+    if (current?.kind === 'drawing') current.text = note.value;
   });
+  modeBtn.addEventListener('click', () => (drawMode ? exitDraw() : enterDraw()));
+  refreshBtn.addEventListener('click', () => refresh({ source: 'button' }));
   downloadBtn.addEventListener('click', downloadImage);
   capSummary.addEventListener('click', () => {
     if (capDetails.hidden) setDetailsOpen(true);
@@ -260,14 +455,21 @@
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (e.target === note) {
+      // Typing a caption: letters are letters. Enter or Esc puts the pen down.
+      if (key === 'escape' || key === 'enter') note.blur();
+      return;
+    }
     if (key === ' ' || key === 'r') {
       e.preventDefault();
-      if (window.posthog) posthog.capture('artwork_refreshed', { source: 'keyboard', key: key === ' ' ? 'space' : 'r' });
-      next();
+      refresh({ source: 'keyboard', key: key === ' ' ? 'space' : 'r' });
+    } else if (key === 'd') {
+      if (!drawMode) enterDraw();
     } else if (key === 'i') {
       setDetailsOpen(capDetails.hidden);
     } else if (key === 'escape') {
-      setDetailsOpen(false);
+      if (drawMode) exitDraw();
+      else setDetailsOpen(false);
     }
   });
 

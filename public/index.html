@@ -27,6 +27,18 @@
 </main>
 
 <div class="controls">
+  <button id="mode" type="button" aria-label="Draw something" title="Draw (D)">
+    <svg class="icon-hand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M18 11V6a2 2 0 0 0-4 0"/>
+      <path d="M14 10V4a2 2 0 0 0-4 0v2"/>
+      <path d="M10 10.5V6a2 2 0 0 0-4 0v8"/>
+      <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>
+    </svg>
+    <svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+  </button>
   <button id="refresh" type="button" aria-label="Show another work" title="Another work (R)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M20 12a8 8 0 1 1-2.34-5.66"/>
@@ -45,6 +57,7 @@
     <button id="cap-summary" type="button" aria-expanded="false" aria-controls="cap-details" title="More about this work (I)">
       <em id="cap-title"></em><span id="cap-meta"></span>
     </button>
+    <input id="note" type="text" placeholder="Artist, Title, Year..." aria-label="Artist, title, year" autocomplete="off" maxlength="160">
     <div id="cap-details" hidden>
       <p id="cap-medium"></p>
       <p id="cap-credit"></p>
@@ -59,6 +72,7 @@
 
 <noscript><p class="noscript">This page needs JavaScript to pick a random artwork.</p></noscript>
 
+<script src="signature_pad.umd.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
